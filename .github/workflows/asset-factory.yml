@@ -1,0 +1,293 @@
+name: asset-factory
+
+# Builds the procedural character headlessly on a free GitHub-hosted CPU runner.
+# No GPU, no paid API, no Blender install needed anywhere else.
+#
+#   Actions -> asset-factory -> Run workflow            (build only)
+#   Actions -> asset-factory -> Run workflow -> publish_preview = true
+#                                                       (build + publish to Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "blender/**"
+      - "tools/**"
+      - "web/**"
+      - ".github/workflows/asset-factory.yml"
+  pull_request:
+    paths:
+      - "blender/**"
+      - "tools/**"
+      - ".github/workflows/asset-factory.yml"
+  workflow_dispatch:
+    inputs:
+      blender_version:
+        description: "Blender release to build with (must exist in the checksum table)"
+        type: string
+        default: "4.5.18"
+      publish_preview:
+        description: "Publish the viewer + GLB to GitHub Pages at the end of the run"
+        type: boolean
+        default: false
+  # So deploy-pages.yml can reuse this build instead of duplicating it.
+  workflow_call:
+    inputs:
+      blender_version:
+        type: string
+        default: "4.5.18"
+      publish_preview:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VERSION: ${{ inputs.blender_version || '4.5.18' }}
+  # sha256 of blender-<version>-linux-x64.tar.xz, from
+  # https://download.blender.org/release/Blender4.5/blender-4.5.18.sha256
+  BLENDER_SHA256_LINUX_X64: "1109ac2261edee8d1074283ddefc6f150a7590e1d6c73ac00144ce64cc81ffad"
+  ASSET_PATH: assets/character.glb
+  META_PATH: assets/character.meta.json
+  VALIDATION_PATH: assets/validation.json
+
+jobs:
+  build:
+    name: Build character (Blender, headless)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Resolve the Blender build for this runner
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64)
+              echo "asset=blender-${BLENDER_VERSION}-linux-x64.tar.xz" >> "$GITHUB_OUTPUT"
+              echo "sha256=${BLENDER_SHA256_LINUX_X64}" >> "$GITHUB_OUTPUT"
+              echo "binary=blender-${BLENDER_VERSION}-linux-x64/blender" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::No pinned Blender build for ${{ runner.os }}-${{ runner.arch }}. This workflow targets ubuntu-latest (linux-x64); add an entry to the checksum table to support another OS."
+              exit 1
+              ;;
+          esac
+
+      - name: Cache the Blender archive
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: .cache/${{ steps.resolve.outputs.asset }}
+          key: blender-${{ steps.resolve.outputs.asset }}-${{ steps.resolve.outputs.sha256 }}
+
+      - name: Download Blender (portable linux-x64 build)
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          ASSET: ${{ steps.resolve.outputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p .cache
+          # 4.5.18 -> Blender4.5
+          series="Blender${BLENDER_VERSION%.*}"
+          url="https://download.blender.org/release/${series}/$ASSET"
+          echo "Downloading $url"
+          curl --fail --location --silent --show-error \
+               --retry 3 --retry-delay 3 --retry-all-errors \
+               --output ".cache/$ASSET" "$url"
+          ls -l ".cache/$ASSET"
+
+      - name: Verify archive integrity (sha256)
+        shell: bash
+        env:
+          ASSET: ${{ steps.resolve.outputs.asset }}
+          EXPECTED: ${{ steps.resolve.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          archive=".cache/$ASSET"
+          if [ ! -f "$archive" ]; then
+            echo "::error::Blender archive is missing at $archive"
+            exit 1
+          fi
+          actual="$(sha256sum "$archive" | awk '{print $1}')"
+          echo "expected: $EXPECTED"
+          echo "actual  : $actual"
+          if [ "$actual" != "$EXPECTED" ]; then
+            rm -f "$archive"
+            echo "::error::Checksum mismatch for $ASSET. The download was corrupt or the pinned hash is stale; refusing to run it."
+            exit 1
+          fi
+          # Refuse to continue with a truncated file even if the hash matched a bad entry.
+          size="$(stat -c%s "$archive")"
+          if [ "$size" -lt 200000000 ]; then
+            echo "::error::$ASSET is only $size bytes, expected roughly 378 MB"
+            exit 1
+          fi
+          echo "OK: $size bytes, sha256 verified"
+
+      - name: Extract Blender
+        shell: bash
+        env:
+          ASSET: ${{ steps.resolve.outputs.asset }}
+          BINARY: ${{ steps.resolve.outputs.binary }}
+        run: |
+          set -euo pipefail
+          mkdir -p .toolchain
+          tar -xJf ".cache/$ASSET" -C .toolchain
+          blender=".toolchain/$BINARY"
+          if [ ! -x "$blender" ]; then
+            echo "::error::Expected the Blender binary at $blender"
+            ls -la .toolchain
+            exit 1
+          fi
+          echo "BLENDER_BIN=$PWD/$blender" >> "$GITHUB_ENV"
+          "$blender" --version || true
+
+      - name: Install Blender's runtime libraries (headless, no GPU)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          # Only the X/GL libraries Blender's headless build links against.
+          # Package names kept to ones that are stable across Ubuntu 22.04/24.04;
+          # the t64-renamed libraries are deliberately not listed.
+          sudo apt-get install -y --no-install-recommends \
+            libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 \
+            libgl1 libegl1 libsm6 libice6 libxkbcommon0 libgomp1
+
+      - name: Run create_character.py in background mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          rm -f "$ASSET_PATH"
+          mkdir -p build-logs
+          "$BLENDER_BIN" --background --factory-startup \
+            --python-exit-code 1 \
+            --python blender/create_character.py \
+            -- --out "$ASSET_PATH" --meta "$META_PATH" \
+            2>&1 | tee build-logs/blender.log
+
+      - name: Verify the GLB exists and looks like a GLB
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$ASSET_PATH" ]; then
+            echo "::error::$ASSET_PATH was not produced by the Blender step"
+            exit 1
+          fi
+          size="$(stat -c%s "$ASSET_PATH")"
+          echo "GLB size: $size bytes"
+          if [ "$size" -lt 2048 ]; then
+            echo "::error::$ASSET_PATH is only $size bytes, which is not a usable model"
+            exit 1
+          fi
+          magic="$(head -c 4 "$ASSET_PATH")"
+          if [ "$magic" != "glTF" ]; then
+            echo "::error::$ASSET_PATH does not start with the GLB magic 'glTF'"
+            exit 1
+          fi
+          sha256sum "$ASSET_PATH"
+
+      - name: Validate structure (geometry, skeleton, animation, materials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/validate_glb.py "$ASSET_PATH" --json "$VALIDATION_PATH"
+
+      - name: Check the viewer sources parse
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          # .mjs so Node parses main.js as an ES module, exactly as the browser does.
+          cp web/main.js build-logs/main.mjs
+          node --check build-logs/main.mjs
+          echo "web/main.js parses as an ES module"
+          for f in web/vendor/three.module.js web/vendor/addons/loaders/GLTFLoader.js \
+                   web/vendor/addons/controls/OrbitControls.js; do
+            test -f "$f" || { echo "::error::missing vendored file $f"; exit 1; }
+          done
+          echo "vendored three.js files present"
+
+      - name: Write job summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/summary.py "$VALIDATION_PATH" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload GLB artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: character-glb
+          path: |
+            assets/character.glb
+            assets/character.meta.json
+            assets/validation.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  preview:
+    name: Publish viewer to GitHub Pages
+    needs: build
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish_preview) || (github.event_name == 'workflow_call' && inputs.publish_preview)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Fetch the built GLB
+        uses: actions/download-artifact@v8
+        with:
+          name: character-glb
+          path: assets
+
+      - name: Assemble the static site (viewer + model)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp -r web/. _site/
+          mkdir -p _site/assets
+          cp assets/character.glb _site/assets/character.glb
+          if [ -f assets/validation.json ]; then
+            cp assets/validation.json _site/assets/validation.json
+          fi
+          ls -R _site | head -50
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,94 @@
+name: ci
+
+# Lightweight, dependency-free checks for the factory's own sources.
+# No Blender, no network: runs in seconds on any push or pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint scripts and workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Python syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m py_compile \
+            blender/create_character.py \
+            tools/validate_glb.py \
+            tools/summary.py
+          echo "python sources compile"
+
+      - name: Workflow YAML parses
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "
+          import sys, yaml
+          for path in sys.argv[1:]:
+              with open(path) as handle:
+                  doc = yaml.safe_load(handle)
+              assert isinstance(doc, dict) and 'jobs' in doc, path
+              print(f'{path}: {len(doc[\"jobs\"])} job(s)')
+          " .github/workflows/*.yml
+
+      - name: Viewer parses as an ES module
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          # Node only treats .js as ESM via package.json; copy to .mjs instead of
+          # adding a package.json just for linting.
+          cp web/main.js /tmp/main.mjs
+          node --check /tmp/main.mjs
+          echo "web/main.js parses"
+
+      - name: Vendored three.js is present and pinned
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in \
+            web/vendor/three.module.js \
+            web/vendor/three.core.js \
+            web/vendor/addons/loaders/GLTFLoader.js \
+            web/vendor/addons/controls/OrbitControls.js \
+            web/vendor/addons/utils/BufferGeometryUtils.js \
+            web/vendor/addons/utils/SkeletonUtils.js
+          do
+            test -s "$f" || { echo "::error::missing or empty $f"; exit 1; }
+          done
+          grep -q "const REVISION = '187';" web/vendor/three.core.js \
+            || { echo "::error::vendored three.js is not r187"; exit 1; }
+          echo "three.js r187 vendored"
+
+      - name: Validator rejects junk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/junk
+          : > /tmp/junk/empty.glb
+          printf 'not a glb at all, just prose padded out to a few bytes' > /tmp/junk/text.glb
+          head -c 4096 /dev/urandom > /tmp/junk/noise.glb
+          failures=0
+          for f in /tmp/junk/empty.glb /tmp/junk/text.glb /tmp/junk/noise.glb; do
+            if python3 tools/validate_glb.py "$f" --quiet; then
+              echo "::error::validator accepted invalid input $f"
+              failures=$((failures + 1))
+            else
+              echo "validator correctly rejected $f"
+            fi
+          done
+          exit "$failures"

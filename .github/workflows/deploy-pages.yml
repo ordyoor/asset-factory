@@ -1,0 +1,71 @@
+name: deploy-pages
+
+# One-click publishing of the viewer + model to GitHub Pages.
+#
+#   Actions -> deploy-pages -> Run workflow
+#
+# Runs the Blender build (via asset-factory), then publishes the result.
+# Repository setup, once: Settings -> Pages -> Source: GitHub Actions.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build character
+    uses: ./.github/workflows/asset-factory.yml
+
+  preview:
+    name: Publish viewer to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Fetch the built GLB
+        uses: actions/download-artifact@v8
+        with:
+          name: character-glb
+          path: assets
+
+      - name: Assemble the static site (viewer + model)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s assets/character.glb || { echo "::error::character.glb missing from the artifact"; exit 1; }
+          rm -rf _site
+          mkdir -p _site/assets
+          cp -r web/. _site/
+          cp assets/character.glb _site/assets/character.glb
+          if [ -f assets/validation.json ]; then
+            cp assets/validation.json _site/assets/validation.json
+          fi
+          find _site -maxdepth 3 -type f | sort | head -40
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to Pages
+        id: deploy
+        uses: actions/deploy-pages@v5
