@@ -13,12 +13,16 @@ on:
     paths:
       - "blender/**"
       - "tools/**"
-      - "web/**"
+      - "index.html"
+      - "main.js"
+      - "vendor/**"
       - ".github/workflows/asset-factory.yml"
   pull_request:
     paths:
       - "blender/**"
       - "tools/**"
+      - "index.html"
+      - "main.js"
       - ".github/workflows/asset-factory.yml"
   workflow_dispatch:
     inputs:
@@ -206,14 +210,14 @@ jobs:
           set -euo pipefail
           node --version
           # .mjs so Node parses main.js as an ES module, exactly as the browser does.
-          cp web/main.js build-logs/main.mjs
+          cp main.js build-logs/main.mjs
           node --check build-logs/main.mjs
-          echo "web/main.js parses as an ES module"
-          for f in web/vendor/three.module.js web/vendor/addons/loaders/GLTFLoader.js \
-                   web/vendor/addons/controls/OrbitControls.js; do
-            test -f "$f" || { echo "::error::missing vendored file $f"; exit 1; }
+          echo "main.js parses as an ES module"
+          for f in index.html vendor/three.module.js vendor/addons/loaders/GLTFLoader.js \
+                   vendor/addons/controls/OrbitControls.js; do
+            test -f "$f" || { echo "::error::missing site file $f"; exit 1; }
           done
-          echo "vendored three.js files present"
+          echo "site files present at the repository root"
 
       - name: Write job summary
         if: always()
@@ -271,9 +275,9 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site
-          cp -r web/. _site/
           mkdir -p _site/assets
+          cp index.html main.js _site/
+          cp -r vendor _site/vendor
           cp assets/character.glb _site/assets/character.glb
           if [ -f assets/validation.json ]; then
             cp assets/validation.json _site/assets/validation.json

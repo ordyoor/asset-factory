@@ -11,9 +11,9 @@ Nothing here uses a GPU runner, a paid API, a paid model, Meshy or Layer.
 blender/create_character.py   procedural body + 17-bone rig + animation -> GLB
 tools/validate_glb.py         binary glTF container + content validation
 .github/workflows/asset-factory.yml   download, verify, build, validate, upload
-web/index.html, web/main.js   three.js r187 viewer (WebGL2, touch controls)
-web/vendor/                   vendored three.js (no CDN, no build step)
-assets/                       build output (GLB, sidecar metadata, validation report)
+index.html, main.js            three.js r187 viewer (WebGL2, touch controls)
+vendor/                        vendored three.js (no CDN, no build step)
+assets/                        build output (GLB, sidecar metadata, validation report)
 ```
 
 ## Dependencies
@@ -23,7 +23,7 @@ assets/                       build output (GLB, sidecar metadata, validation re
 | Blender | **4.5.18 LTS**, `linux-x64` portable tarball | Free, GPL, runs headless |
 | Python (inside Blender) | bundled with Blender | `create_character.py` |
 | Python (runner) | 3.x preinstalled on `ubuntu-latest` | `tools/validate_glb.py` (stdlib only) |
-| three.js | **0.187.0**, vendored in `web/vendor/` | Viewer; MIT |
+| three.js | **0.187.0**, vendored in `vendor/` | Viewer; MIT |
 | GitHub Actions | `ubuntu-latest`, 2-core CPU | Free on public repositories |
 | GPU | **not used anywhere** | Blender runs in `--background` |
 
@@ -48,8 +48,8 @@ taken from <https://download.blender.org/release/Blender4.5/blender-4.5.18.sha25
 3. The `build` job runs in about 2–4 minutes: download (~378 MB, cached after the
    first run), checksum verify, extract, `blender --background`, validate, upload.
 
-It also runs automatically on push to `main` when `blender/**`, `tools/**` or
-`web/**` change.
+It also runs automatically on push to `main` when `blender/**`, `tools/**`,
+`index.html`, `main.js` or `vendor/**` change.
 
 ## How to get the GLB
 
@@ -86,21 +86,27 @@ once in repository settings.
 
 ## How to open the result on an iPhone
 
-Two options:
+Three options:
 
-1. **GitHub Pages (no computer needed).** Run the workflow with
-   `publish_preview: true`. In the repository go to **Settings → Pages** and set the
-   source to **GitHub Actions** once. The run's `preview` job publishes
-   `https://<user>.github.io/<repo>/`, which opens directly in Safari on the iPhone.
-   Single-finger drag orbits, pinch zooms, the buttons pause the animation and show
-   the skeleton.
-2. **Locally, after committing the GLB.** `web/index.html` loads
-   `../assets/character.glb` when served from the repository root:
+1. **FreeMilk Run (no computer, no extra setup).** The repository root is the site
+   root: `index.html`, `main.js`, `vendor/` sit at the top level, which is where the
+   publisher looks for the entry point. Tap **Run** in the chat once a build has put
+   `assets/character.glb` in place (commit the artifact there, see above). The viewer
+   loads `./assets/character.glb` from the same origin, so nothing external is
+   fetched.
+2. **GitHub Pages.** Run the workflow with `publish_preview: true`. In the repository
+   go to **Settings → Pages** and set the source to **GitHub Actions** once. The run's
+   `preview` job publishes `https://<user>.github.io/<repo>/`, which opens directly
+   in Safari on the iPhone.
+3. **Locally, after committing the GLB.** Serve the repository root:
    ```bash
    python3 -m http.server 8000      # from the repository root
-   # then open http://<your-machine>:8000/web/
+   # then open http://<your-machine>:8000/
    ```
-   `?model=<path>` overrides the path.
+   `?model=<path>` overrides the model path.
+
+In every case single-finger drag orbits, pinch zooms, and the buttons pause the
+animation and show the skeleton.
 
 WebGL2 requires iOS 15 or newer. The viewer explicitly requests a WebGL2 context and
 reports a clear error if Safari refuses it.
@@ -118,7 +124,7 @@ reports a clear error if Safari refuses it.
 - `pbrMetallicRoughness` materials are present
 
 The workflow additionally asserts the GLB's `glTF` magic and size, and runs
-`node --check` on `web/main.js` so a syntax error in the viewer fails the build
+`node --check` on `main.js` so a syntax error in the viewer fails the build
 instead of silently producing a blank page. The Three.js load check happens at
 run time in the browser; the viewer reports the loaded vertex, joint and clip
 counts on screen and in `window.__ASSET_FACTORY_READY__`.

@@ -52,27 +52,39 @@ jobs:
           node --version
           # Node only treats .js as ESM via package.json; copy to .mjs instead of
           # adding a package.json just for linting.
-          cp web/main.js /tmp/main.mjs
+          cp main.js /tmp/main.mjs
           node --check /tmp/main.mjs
-          echo "web/main.js parses"
+          echo "main.js parses"
 
       - name: Vendored three.js is present and pinned
         shell: bash
         run: |
           set -euo pipefail
           for f in \
-            web/vendor/three.module.js \
-            web/vendor/three.core.js \
-            web/vendor/addons/loaders/GLTFLoader.js \
-            web/vendor/addons/controls/OrbitControls.js \
-            web/vendor/addons/utils/BufferGeometryUtils.js \
-            web/vendor/addons/utils/SkeletonUtils.js
+            vendor/three.module.js \
+            vendor/three.core.js \
+            vendor/addons/loaders/GLTFLoader.js \
+            vendor/addons/controls/OrbitControls.js \
+            vendor/addons/utils/BufferGeometryUtils.js \
+            vendor/addons/utils/SkeletonUtils.js
           do
             test -s "$f" || { echo "::error::missing or empty $f"; exit 1; }
           done
-          grep -q "const REVISION = '187';" web/vendor/three.core.js \
+          grep -q "const REVISION = '187';" vendor/three.core.js \
             || { echo "::error::vendored three.js is not r187"; exit 1; }
           echo "three.js r187 vendored"
+
+      - name: Site root is publishable
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The host publishes the repository root as a static site, so the
+          # entry point must sit there, next to the script it loads.
+          test -s index.html || { echo "::error::no index.html at the repository root"; exit 1; }
+          test -s main.js || { echo "::error::no main.js at the repository root"; exit 1; }
+          grep -q 'src="./main.js"' index.html \
+            || { echo "::error::index.html does not load ./main.js"; exit 1; }
+          echo "index.html + main.js at the site root"
 
       - name: Validator rejects junk
         shell: bash

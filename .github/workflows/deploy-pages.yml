@@ -51,7 +51,8 @@ jobs:
           test -s assets/character.glb || { echo "::error::character.glb missing from the artifact"; exit 1; }
           rm -rf _site
           mkdir -p _site/assets
-          cp -r web/. _site/
+          cp index.html main.js _site/
+          cp -r vendor _site/vendor
           cp assets/character.glb _site/assets/character.glb
           if [ -f assets/validation.json ]; then
             cp assets/validation.json _site/assets/validation.json

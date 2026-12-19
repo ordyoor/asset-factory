@@ -3,15 +3,15 @@
  *
  * Loads the GLB produced by blender/create_character.py and shows it with orbit
  * controls and animation playback. three.js r187 is vendored under ./vendor, so
- * the page needs no network access and no build step.
+ * the page needs no network access, no CDN and no build step.
+ *
+ * This file sits next to index.html at the repository root, which is the site
+ * root the host publishes: index.html, main.js, vendor/ and assets/.
  *
  * The model path is resolved, in order:
  *   1. ?model=<path> query parameter
  *   2. window.ASSET_FACTORY_MODEL, if the host page sets it
- *   3. ../assets/character.glb  (run from the repository root)
- *   4. ./assets/character.glb   (published site layout)
- *
- * Published on GitHub Pages the site root holds web/ and assets/, so (4) wins.
+ *   3. ./assets/character.glb   (the build output, committed or published)
  */
 
 import * as THREE from './vendor/three.module.js';
@@ -21,7 +21,6 @@ import { OrbitControls } from './vendor/addons/controls/OrbitControls.js';
 const MODEL_CANDIDATES = [
   new URLSearchParams(location.search).get('model'),
   window.ASSET_FACTORY_MODEL,
-  '../assets/character.glb',
   './assets/character.glb',
 ].filter(Boolean);
 
