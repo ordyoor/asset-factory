@@ -61,6 +61,29 @@ length and the GLB's own SHA-256.
 To commit the model into the repository instead, copy the artifact over
 `assets/character.glb` and commit it.
 
+## What has been verified
+
+The `asset-factory` workflow has been run on a free GitHub-hosted `ubuntu-latest`
+runner (run 50198043408) and passed:
+
+```
+Blender 4.5.18 LTS, Khronos glTF Blender I/O v4.5.51
+[validate] OK character.glb (113700 bytes)
+  geometry : 1296 verts, 2444 tris, 5 primitives
+  skin     : 1 skin(s), 17 joints
+  animation: 1 clip(s) ['IdleWave'], 2.0s, 51 channels
+  materials: 5 ['Skin', 'Shirt', 'Pants', 'Boots', 'Eyes']
+```
+
+The archive's sha256 matched the pinned value, the Blender binary ran headless,
+the validator and `node --check` passed, and both artifacts uploaded. The Blender
+archive is now in the Actions cache (keyed on its sha256), so later runs skip the
+378 MB download.
+
+**Not verified from here:** the viewer in a real browser (no browser on the build
+machine) and the `deploy-pages.yml` workflow, which needs GitHub Pages enabled
+once in repository settings.
+
 ## How to open the result on an iPhone
 
 Two options:
@@ -131,6 +154,6 @@ counts on screen and in `window.__ASSET_FACTORY_READY__`.
 - **iOS cannot run Blender.** That is precisely why the build lives in CI; the
   phone only ever downloads the finished GLB.
 - **The Pages job needs a one-time manual enable** in Settings → Pages.
-- `assets/character.glb` is **not** in this repository until a build is run and
-  the artifact committed — a build has not been executed at authoring time, so no
-  model file is present.
+- `assets/character.glb` is **not** committed: every build leaves it in the
+  `character-glb` artifact. Copy it over `assets/character.glb` if you want it in
+  the repository (which the Pages deploy does for you).
